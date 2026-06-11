@@ -96,16 +96,43 @@ async function generateVideoForPanel(
   const firstLastCustomPrompt = typeof firstLastFramePayload?.customPrompt === 'string' ? firstLastFramePayload.customPrompt : null
   const persistedFirstLastPrompt = firstLastFramePayload ? panel.firstLastFramePrompt : null
   const customPrompt = typeof payload.customPrompt === 'string' ? payload.customPrompt : null
+  // 视频提示词已在分镜阶段拼好台词（panel.videoPrompt），这里直接使用，不再重复拼接
   const prompt = firstLastCustomPrompt || persistedFirstLastPrompt || customPrompt || panel.videoPrompt || panel.description
   if (!prompt) {
     throw new Error(`Panel ${panel.id} has no video prompt`)
   }
 
+  // 根据该分镜台词字数动态计算视频时长：中文约 3.5 字/秒 + 2 秒缓冲，范围 5–15 秒
+  const voiceLines = await prisma.novelPromotionVoiceLine.findMany({
+    where: { matchedPanelId: panel.id },
+    select: { content: true },
+  })
+  const dialogueChars = voiceLines.reduce(
+    (sum, v) => sum + (v.content || '').replace(/[「」『』""]/g, '').trim().length,
+    0,
+  )
+  const dynamicDuration = dialogueChars > 0
+    ? Math.min(15, Math.max(5, Math.ceil(dialogueChars / 3.5) + 2))
+    : 5
+
   const sourceImageUrl = toSignedUrlIfCos(panel.imageUrl, 3600)
   if (!sourceImageUrl) {
     throw new Error(`Panel ${panel.id} image url invalid`)
   }
-  const sourceImageBase64 = await normalizeToBase64ForGeneration(sourceImageUrl)
+  let sourceImageBase64 = await normalizeToBase64ForGeneration(sourceImageUrl)
+  // Compress oversized images before sending to external video APIs (avoid 524 timeouts)
+  const BASE64_SIZE_LIMIT = 2 * 1024 * 1024 // 2MB
+  if (sourceImageBase64.length > BASE64_SIZE_LIMIT) {
+    try {
+      const sharp = (await import('sharp')).default
+      const rawBase64 = sourceImageBase64.replace(/^data:[^;]+;base64,/, '')
+      const buf = Buffer.from(rawBase64, 'base64')
+      const compressed = await sharp(buf).resize({ width: 1280, withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()
+      sourceImageBase64 = `data:image/jpeg;base64,${compressed.toString('base64')}`
+    } catch {
+      // keep original if compression fails
+    }
+  }
 
   let lastFrameImageBase64: string | undefined
   const generationMode: VideoGenerationMode = firstLastFramePayload ? 'firstlastframe' : 'normal'
@@ -149,6 +176,8 @@ async function generateVideoForPanel(
       prompt,
       ...(projectVideoRatio ? { aspectRatio: projectVideoRatio } : {}),
       ...generationOptions,
+      // 动态时长：按台词长度计算（若 payload 未显式指定 duration 则使用）
+      ...(typeof generationOptions.duration === 'number' ? {} : { duration: dynamicDuration }),
       generationMode,
       ...(typeof requestedGenerateAudio === 'boolean' ? { generateAudio: requestedGenerateAudio } : {}),
       ...(lastFrameImageBase64 ? { lastFrameImageUrl: lastFrameImageBase64 } : {}),

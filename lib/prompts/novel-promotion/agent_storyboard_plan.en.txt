@@ -47,8 +47,9 @@ Output format (JSON array only):
 ]
 
 Planning rules:
+0. Default to exactly 5 panels. If content is very short (<100 chars) you may use 3. Never use character count to determine panels — pick the 5 most visually impactful moments.
 1. Keep strict chronological order.
-2. Avoid missing key beats from clip_content.
+2. Select the 5 best moments: emotional peaks, action turns, key confrontations. Skip flat transitions.
 3. Keep panel transitions smooth and logically continuous.
 4. Use locations and characters consistent with provided libraries and mappings.
 5. Prefer concrete, visible actions over abstract wording.

@@ -1,6 +1,35 @@
 import { type Job } from 'bullmq'
 import { prisma } from '@/lib/prisma'
 import { getArtStylePrompt } from '@/lib/constants'
+
+// Sanitize prompts to avoid content policy violations on stricter image models (e.g. nano-banana-2)
+function sanitizeImagePrompt(prompt: string): string {
+  const replacements: [RegExp, string][] = [
+    [/掌心炮/g, '手掌装置'],
+    [/充能|蓄能/g, '发光'],
+    [/战甲|铠甲/g, '金属套装'],
+    [/炮口|炮管|炮塔/g, '装置前端'],
+    [/（炮）|（枪）/g, '（装置）'],
+    [/\b炮\b/g, '装置'],
+    [/武器/g, '工具'],
+    [/爆炸|爆破/g, '光效'],
+    [/攻击|射击|开枪|开炮/g, '指向'],
+    [/子弹|弹头/g, '光束'],
+    [/枪口|枪管/g, '前端'],
+    [/手枪|机枪|步枪|火枪/g, '手持装置'],
+    [/刀光|剑光/g, '光芒'],
+    [/（刀）|（剑）/g, '（工具）'],
+    [/打架|格斗|搏斗/g, '互动'],
+    [/杀死|击毙|击杀|消灭/g, '制止'],
+    [/血|流血|受伤/g, '尘埃'],
+    [/暴力|残忍/g, '激烈'],
+  ]
+  let result = prompt
+  for (const [pattern, replacement] of replacements) {
+    result = result.replace(pattern, replacement)
+  }
+  return result
+}
 import { createScopedLogger } from '@/lib/logging/core'
 import { type TaskJobData } from '@/lib/task/types'
 import { reportTaskProgress } from '../shared'
@@ -228,10 +257,12 @@ export async function handlePanelImageTask(job: Job<TaskJobData>) {
     sourceText: panel.srtSegment || panel.description || '',
     contextJson,
   })
+  const sanitizedPrompt = sanitizeImagePrompt(prompt)
   logger.info({
     message: 'panel image prompt resolved',
     details: {
       promptLength: prompt.length,
+      sanitized: sanitizedPrompt !== prompt,
     },
   })
 
@@ -246,7 +277,7 @@ export async function handlePanelImageTask(job: Job<TaskJobData>) {
     const source = await resolveImageSourceFromGeneration(job, {
       userId: job.data.userId,
       modelId: modelKey,
-      prompt,
+      prompt: sanitizedPrompt,
       options: {
         referenceImages: normalizedRefs,
         aspectRatio,

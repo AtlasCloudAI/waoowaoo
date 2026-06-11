@@ -88,3 +88,6 @@ docs/
 # .github/ — 只保留 workflows，忽略其他
 .github/*
 !.github/workflows/
+
+# 生成的成片视频（不入库）
+/public/exports/

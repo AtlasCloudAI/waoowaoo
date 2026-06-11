@@ -32,6 +32,7 @@ Rules:
 4. location, characters, and props should prefer exact names from libraries when possible.
 5. Return JSON only, no markdown or extra text.
 6. ⚠️ JSON SAFETY: All quotation marks in dialogue (""''「」 etc.) MUST be converted to corner brackets「」in JSON string values. NEVER use raw ASCII double quotes " inside string values—they break JSON structure.
+7. ⚠️ CRITICAL: start and end MUST be different text. start = verbatim first phrase of clip; end = verbatim last phrase of clip. If a clip is only one sentence, split it: start = first half, end = second half, no overlap allowed. Self-check: start ≠ end for every clip before outputting.
 
 Prop library:
 {props_lib_name}

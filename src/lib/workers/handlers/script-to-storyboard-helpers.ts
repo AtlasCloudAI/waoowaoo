@@ -231,6 +231,10 @@ export async function persistStoryboardOutputs(params: {
     const persisted: PersistedStoryboard[] = []
     const panelIdByStoryboardRef = new Map<string, string>()
     const storyboardIdByRef = new Map<string, string>()
+    // 记录每个 panel 的基础视频提示词，用于后续拼接台词
+    const basePromptByPanelId = new Map<string, string>()
+    // 收集每个 panel 匹配到的台词
+    const dialogueByPanelId = new Map<string, Array<{ speaker: string; content: string }>>()
 
     for (const clipEntry of params.clipPanels) {
       const storyboard = await tx.novelPromotionStoryboard.upsert({
@@ -305,6 +309,7 @@ export async function persistStoryboardOutputs(params: {
         })
         panelIdByStoryboardRef.set(`${storyboard.id}:${created.panelIndex}`, created.id)
         panelIdByStoryboardRef.set(`${clipEntry.clipId}:${created.panelIndex}`, created.id)
+        basePromptByPanelId.set(created.id, panel.video_prompt || panel.description || '')
         persistedPanels.push(created)
       }
 
@@ -406,6 +411,30 @@ export async function persistStoryboardOutputs(params: {
             : (() => { throw new Error('novelPromotionVoiceLine.upsert unavailable') })()
         )
       createdVoiceLines.push(createdRow)
+
+      // 收集台词到对应 panel（用于拼接进视频提示词）
+      if (matchedPanelId) {
+        const list = dialogueByPanelId.get(matchedPanelId) ?? []
+        list.push({ speaker: row.speaker.trim(), content: row.content })
+        dialogueByPanelId.set(matchedPanelId, list)
+      }
+    }
+
+    // 将台词拼接进每个 panel 的 videoPrompt 并持久化（让 UI 可见、视频生成时直接念出）
+    const panelUpdateModel = tx.novelPromotionPanel as unknown as {
+      update: (args: { where: { id: string }; data: Record<string, unknown> }) => Promise<unknown>
+    }
+    const cleanDialogueLine = (s: string) => s.replace(/[「」『』""]/g, '').trim()
+    for (const [panelId, lines] of dialogueByPanelId.entries()) {
+      if (lines.length === 0) continue
+      const base = basePromptByPanelId.get(panelId) || ''
+      const dialogueText = lines
+        .map((l) => `${l.speaker}说：「${cleanDialogueLine(l.content)}」`)
+        .join('；')
+      const merged = base
+        ? `${base}。角色台词（请让画面中人物开口说出）：${dialogueText}`
+        : `角色台词（请让画面中人物开口说出）：${dialogueText}`
+      await panelUpdateModel.update({ where: { id: panelId }, data: { videoPrompt: merged } })
     }
 
     const nextLineIndexes = voiceLineRows
